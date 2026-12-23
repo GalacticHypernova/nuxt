@@ -5,7 +5,7 @@ import { KeyedFunctionsPlugin } from '../src/compiler/plugins/keyed-functions'
 type TransformHandler = (code: string, id: string) => Promise<{ code: string } | undefined>
 
 function createTransform (options: Partial<Parameters<typeof KeyedFunctionsPlugin>[0]> & { keyedFunctions: KeyedFunction[] }) {
-  const plugin = KeyedFunctionsPlugin({ alias: {}, rootDir: '/', appDir: '/nuxt/dist/app/', ...options }).raw({}, {} as any) as {
+  const plugin = KeyedFunctionsPlugin({ alias: {}, rootDir: '/', ...options }).raw({}, {} as any) as {
     transform: { filter: { code?: { include: RegExp } }, handler: TransformHandler }
   }
   const transform = async (code: string, id = 'plugin.ts') => (await plugin.transform.handler(code, id))?.code.trim()
@@ -651,6 +651,65 @@ useAsyncData(() => $fetch('/api/data'), { server: false })
       useAsyncData(() => $fetch('/api/data'), '$HJiaryoL2y' /* nuxt-injected */)
       useAsyncData(() => $fetch('/api/data'), { server: false }, '$yysMIARJHe' /* nuxt-injected */)"
     `)
+  })
+
+  it('should add keys to non-literal, aliased, namespace, and parenthesized calls', async () => {
+    const transformAsync = createTransform({
+      keyedFunctions: [{ name: 'useAsyncData', source: '#app/composables/asyncData', argumentLength: 3 }],
+    })
+    expect(await transformAsync(`import { useAsyncData } from '#app/composables/asyncData'\nuseAsyncData('k', () => 1)`)).toBeUndefined()
+    for (const [specifier, call] of [
+      ['{ useAsyncData }', 'useAsyncData(\'k\' + id, () => 1)'],
+      ['{ useAsyncData as load }', 'load(() => 1)'],
+      ['* as asyncMod', 'asyncMod.useAsyncData(() => 1)'],
+      ['{ useAsyncData }', '(useAsyncData)(() => 1)'],
+      ['{ useAsyncData as load }', '(load)(() => 1)'],
+    ]) {
+      const result = await transformAsync(`import ${specifier} from '#app/composables/asyncData';\n${call}`)
+      expect(result?.match(/\/\* nuxt-injected \*\//g)).toHaveLength(1)
+      expect(result).toMatch(/, '\$[^']+' \/\* nuxt-injected \*\/\)$/)
+    }
+  })
+
+  it('should only resolve core keyed functions through the `#app`, `nuxt/app` and `#app/composables` barrels', async () => {
+    const transform = createTransform({
+      alias: { '#app': '/nuxt/dist/app/', 'nuxt/app': '/nuxt/dist/app/index.mjs' },
+      keyedFunctions: [
+        { name: 'useState', source: '/nuxt/dist/app/composables/state.mjs', argumentLength: 2 },
+        { name: 'usePrivate', source: '/nuxt/dist/app/private.mjs', argumentLength: 1 },
+      ],
+    })
+    for (const source of ['#app', 'nuxt/app', '#app/composables']) {
+      expect(await transform(`import { useState as state } from '${source}'\nstate()`)).toContain('/* nuxt-injected */')
+      expect(await transform(`import * as app from '${source}'\napp.useState()`)).toContain('/* nuxt-injected */')
+      expect(await transform(`import { useState as state } from '${source}'\nstate('explicit')`)).toBeUndefined()
+      expect(await transform(`import { usePrivate } from '${source}'\nusePrivate()`)).toBeUndefined()
+    }
+    expect(await transform(`import { useState } from '#app/composables/fetch'\nuseState()`)).toBeUndefined()
+    expect(await transform(`import { useState } from '#app/composables/state'\nuseState()`)).toContain('/* nuxt-injected */')
+  })
+
+  it('should handle multi-dot filenames, default metadata checks, and Unicode-escaped aliases', async () => {
+    const transformMultiDot = createTransform({
+      keyedFunctions: [{ name: 'useKeyed', source: '/keyed.helper.ts', argumentLength: 2 }],
+    })
+    expect(await transformMultiDot(`import { useKeyed } from './keyed.helper.ts'\nuseKeyed(1)`, '/entry.ts')).toContain('/* nuxt-injected */')
+
+    const transformDefault = createTransform({
+      keyedFunctions: [
+        { name: 'useWidget', source: '/use-widget.ts', argumentLength: 2 },
+        { name: 'default', source: '/other-default.ts', argumentLength: 2 },
+      ],
+    })
+    expect(await transformDefault(`import useWidget from './use-widget.ts'\nuseWidget(1)`, '/entry.ts')).toBeUndefined()
+
+    const transformEscaped = createTransform({
+      alias: { '#app': '/nuxt/dist/app/' },
+      keyedFunctions: [{ name: 'useState', source: '/nuxt/dist/app/composables/state.mjs', argumentLength: 2 }],
+    })
+    expect(await transformEscaped(`import { useState as state } from '#app'\nst\\u0061te()`)).toContain('/* nuxt-injected */')
+
+    expect(await transformMultiDot(`import { useKeyed } from './keyed.helper.ts'\nnamespace Local { import useKeyed = helpers.other; useKeyed(1) }`, '/entry.ts')).toBeUndefined()
   })
 })
 

@@ -5,8 +5,12 @@ name: canary-4x-sync
 # nothing tells `main` when a change here will break `4.x` at its next sync. This job syncs `main`
 # into a `4.x` tree and typechecks and tests the result.
 #
-# Runs on a schedule from the default branch, where `schedule` triggers run. On pull requests it
-# runs the sync and the typecheck only, without the fixture legs, and it is not part of `ci-ok`.
+# Runs on a schedule from the default branch, where `schedule` triggers run. A pull request that
+# changes this workflow or its script runs the sync and the typecheck only, without the fixture
+# legs. It is not part of `ci-ok`.
+#
+# `main` is checked out into `main/` and `4.x` into a sibling directory, because the `4.x` suites
+# take the outermost `pnpm-workspace.yaml` above them as the repository root.
 
 on:
   schedule:
@@ -19,9 +23,6 @@ on:
         default: '4.x'
   pull_request:
     paths:
-      - 'packages/kit/src/**'
-      - 'packages/nitro-server/**'
-      - 'packages/nitro-compat/**'
       - 'scripts/canary-4x-sync.ts'
       - '.github/workflows/canary-4x-sync.yml'
 
@@ -44,25 +45,27 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: main
           persist-credentials: false
 
       - name: Check out the 4.x tree
+        working-directory: main
         run: |
           git fetch --no-tags --depth=1 origin "$FOUR_X_REF"
-          mkdir -p "$CANARY_DIR"
-          git archive --format=tar FETCH_HEAD | tar -x -C "$CANARY_DIR"
+          mkdir -p "../$CANARY_DIR"
+          git archive --format=tar FETCH_HEAD | tar -x -C "../$CANARY_DIR"
         env:
           FOUR_X_REF: ${{ inputs.ref || '4.x' }}
 
-      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          node-version: lts
+          runtime: node@lts
           working-directory: canary-4x
           cache: true
-          run-install: false
+          install: false
 
       - name: Sync, typecheck and test
-        run: node scripts/canary-4x-sync.ts "$CANARY_DIR" --main-ref "$MAIN_REF" --checks "$CHECKS"
+        run: node main/scripts/canary-4x-sync.ts "$CANARY_DIR" --main-ref "$MAIN_REF" --checks "$CHECKS"
         env:
           MAIN_REF: ${{ github.sha }}
           CHECKS: ${{ github.event_name == 'pull_request' && 'sync,typecheck' || 'sync,typecheck,runtime' }}

@@ -27,6 +27,8 @@ export type { NuxtServerRendererHooks, RendererPlugin, RendererPluginContext, Se
 export type { ServerFetchInit, ServerFetchResponse } from './fetch'
 export { handleCors } from './cors'
 export type { CorsOptions } from './cors'
+export { getCspNonce, getPrerenderCspHeaders } from './csp'
+export type { PrerenderCspHeaders } from './csp'
 export { getValidatedQuery, readValidatedBody } from './validate'
 export type { ValidateResult } from './validate'
 export type { Session, SessionConfig, SessionData, SessionEvent, SessionManager, SessionPassword, SessionUpdate } from './session'
@@ -483,7 +485,7 @@ export function matchRouteRules (_path: string, _method = 'GET'): AppRouteRules 
  * @since 4.6.0
  */
 export function useRuntimeConfig (): RuntimeConfig {
-  return _useRuntimeConfig() as RuntimeConfig
+  return _useRuntimeConfig()
 }
 
 let sharedAppConfig: SharedAppConfig | undefined

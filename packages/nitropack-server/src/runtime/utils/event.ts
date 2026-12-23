@@ -173,15 +173,20 @@ function markStreamed (req: H3Event['node']['req'], state: RequestBodyState): vo
  * caches on the node request and raw `body` streams passed through unbuffered when read first.
  */
 function toWebRequest (event: H3Event): Request {
-  const existing = (event as { web?: { request?: Request } }).web?.request
+  const existing = event.web?.request
   if (existing) {
     return existing
   }
 
   const method = event.method
   const url = getRequestURL(event, { xForwardedProto: false })
+  const ip = (event.context?.clientAddress as string | undefined) || event.node?.req?.socket?.remoteAddress
   if (!PAYLOAD_METHODS.has(method)) {
-    return new Request(url, { method, headers: event.headers, signal: toRequestSignal(event) })
+    const request = new Request(url, { method, headers: event.headers, signal: toRequestSignal(event) })
+    if (ip) {
+      Object.defineProperty(request, 'ip', { value: ip })
+    }
+    return request
   }
 
   const req = event.node.req as H3Event['node']['req'] & Record<PropertyKey, unknown>
@@ -191,6 +196,9 @@ function toWebRequest (event: H3Event): Request {
     headers: event.headers,
     signal: toRequestSignal(event),
   })
+  if (ip) {
+    Object.defineProperty(request, 'ip', { value: ip })
+  }
 
   const copy = () => {
     if (state.streamed || state.rawStream?.locked) {

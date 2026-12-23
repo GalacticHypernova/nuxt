@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+
+import { withDiagnostics } from '../../../test/capture-console.ts'
 import { defu } from 'defu'
 import { getRouteRulesMatching } from '@nuxt/kit/internal'
 import type { RouteRulesMatching } from '@nuxt/kit/internal'
@@ -72,8 +74,10 @@ describe('nitropack route rule matching', () => {
   })
 
   it('rejects keys whose constraints depend on letter case', () => {
-    expect(() => routeRulesMatching.assertCaseIndependentRouteRuleKey('/foo/:id([A-Z]+)')).toThrow(/letter case/)
-    expect(() => routeRulesMatching.assertCaseIndependentRouteRuleKey('/foo/:id([a-z]+)')).not.toThrow()
+    withDiagnostics(() => {
+      expect(() => routeRulesMatching.assertCaseIndependentRouteRuleKey('/foo/:id([A-Z]+)')).toThrow(/letter case/)
+      expect(() => routeRulesMatching.assertCaseIndependentRouteRuleKey('/foo/:id([a-z]+)')).not.toThrow()
+    }, 'NUXT_B4022')
   })
 
   it('reads the rules nitropack resolved, with the base of a wildcard redirect', () => {
@@ -141,6 +145,29 @@ describe('nitropack route rule matching', () => {
       expect(build(path).appMiddleware, `build ${path}`).toEqual({ auth: true })
     }
     for (const path of ['/en/admin', '/admin/login', '/admin%2Flogin']) {
+      expect(client(path).appMiddleware, `client ${path}`).toEqual({ auth: false })
+      expect(build(path).appMiddleware, `build ${path}`).toEqual({ auth: false })
+    }
+  })
+
+  it('matches an encoded `+` after a brace group literally, at build time and in the app matcher', async () => {
+    const routeRules = {
+      '/reports/**': { appMiddleware: 'auth' },
+      '/reports/{.public}%2B': { appMiddleware: { auth: false } },
+    }
+    const nuxt = {
+      options: { app: { baseURL: '/' }, router: { options: { sensitive: false } }, routeRules, _payloadRouteRuleKeys: [] },
+      _serverBuilder: { routeRulesMatching },
+    } as unknown as Nuxt
+    const contents = await routeRulesTemplate.getContents!({ nuxt, app: undefined!, options: routeRulesTemplate.options! })
+    const client = new Function('defu', contents.replace(/^import \{ defu \} from .*$/m, '').replace(/^export const hasRedirects = .*$/m, '').replace('export default', 'return'))(defu) as (path: string) => Record<string, any>
+    const router = routeRulesMatching.createRouter(routeRulesMatching.resolveRoutes(nuxt), true)
+    const build = (path: string) => routeRulesMatching.resolveRouteRules(router, path, true)
+    for (const path of ['/reports/.public', '/reports/xpublic', '/reports/.public.public']) {
+      expect(client(path).appMiddleware, `client ${path}`).toEqual({ auth: true })
+      expect(build(path).appMiddleware, `build ${path}`).toEqual({ auth: true })
+    }
+    for (const path of ['/reports/.public+', '/reports/.public%2B']) {
       expect(client(path).appMiddleware, `client ${path}`).toEqual({ auth: false })
       expect(build(path).appMiddleware, `build ${path}`).toEqual({ auth: false })
     }
